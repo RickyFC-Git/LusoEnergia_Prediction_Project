@@ -4,3 +4,5 @@ matplotlib==3.10.9
 scipy==1.17.1
 scikit-learn==1.8.0
 umap-learn==0.5.12
+holidays==0.109
+river==0.26.1

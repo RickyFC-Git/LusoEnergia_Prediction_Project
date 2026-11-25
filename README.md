@@ -11,8 +11,13 @@ Seed = 53912 + 53732 = 107644, janela de análise de 01/02/2008 a 31/07/2009 (18
 | `src/dados.py` | carregamento, validação (asserts), janela do grupo, lacunas e consumo diário |
 | `src/sumario.py` | sumário estatístico, outliers (IQR e z robusto), corridas coladas e versão tratada dos dados |
 | `src/perfis.py` | estação do ano, tipo de dia e matriz de perfis diários (24 h) |
+| `src/previsao.py` | agregados diários e variáveis candidatas da Parte III, com o teste anti-fuga |
+| `src/fluxo.py` | estatísticas em fluxo da Parte IV: Welford, janela deslizante, EWMA, alarmes e agregação |
 | `01_fundacao.ipynb` | Parte I: carregamento e tipagem (1.1), auditoria de qualidade (1.2) e sumário estatístico (1.3) |
 | `02_compreender.ipynb` | Parte II: sazonalidade e padrão intrigante (2.1), PCA, t-SNE e UMAP (2.2), pergunta livre e plano das Partes III e IV |
+| `03_antecipar.ipynb` | Parte III: variáveis sem fuga (3.1), seleção comparada com validação temporal (3.2) |
+| `04_monitorizar.ipynb` | Parte IV: replay do fluxo (4.1), ADWIN, alarmes e recomendação operacional (4.2) |
+| `relatorio_esboco.md` | ensaio da narrativa do relatório e da apresentação, e pendentes até à entrega |
 
 ## Dados
 
