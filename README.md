@@ -12,11 +12,14 @@ Seed = 53912 + 53732 = 107644, janela de análise de 01/02/2008 a 31/07/2009 (18
 | `src/sumario.py` | sumário estatístico, outliers (IQR e z robusto), corridas coladas e versão tratada dos dados |
 | `src/perfis.py` | estação do ano, tipo de dia e matriz de perfis diários (24 h) |
 | `src/previsao.py` | agregados diários e variáveis candidatas da Parte III, com o teste anti-fuga |
+| `src/ausencias.py` | pergunta livre: rótulo de ausência (submedições), alarmes por limiar e EWMA, precisão, recall e atraso |
 | `src/fluxo.py` | estatísticas em fluxo da Parte IV: Welford, janela deslizante, EWMA, alarmes e agregação |
 | `01_fundacao.ipynb` | Parte I: carregamento e tipagem (1.1), auditoria de qualidade (1.2) e sumário estatístico (1.3) |
 | `02_compreender.ipynb` | Parte II: sazonalidade e padrão intrigante (2.1), PCA, t-SNE e UMAP (2.2), pergunta livre e plano das Partes III e IV |
 | `03_antecipar.ipynb` | Parte III: variáveis sem fuga (3.1), seleção comparada com validação temporal (3.2) |
 | `04_monitorizar.ipynb` | Parte IV: replay do fluxo (4.1), ADWIN, alarmes e recomendação operacional (4.2) |
+| `05_ausencias.ipynb` | pergunta livre: deteção automática de ausências só com o consumo global |
+| `app/app.py` | dashboard interativo (Streamlit + Plotly): visão geral, padrões, previsão e monitorização |
 | `relatorio_esboco.md` | ensaio da narrativa do relatório e da apresentação, e pendentes até à entrega |
 
 ## Dados
@@ -34,11 +37,22 @@ Python 3.12 ou 3.13, num ambiente virtual próprio do projeto (a partir da raiz 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows; em macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt jupyter
+pip install -r requirements.txt
+python -m ipykernel install --user --name lusoenergia
 ```
 
-Abrir os notebooks a partir da raiz do repositório (para o `import src` funcionar), por ordem, e fazer Restart & Run All. No VS Code, escolher o kernel `.venv`.
+Abrir os notebooks a partir da raiz do repositório (para o `import src` funcionar), por ordem, e fazer Restart & Run All. No VS Code, escolher o kernel `.venv` (no Jupyter, `lusoenergia`).
+
+## Dashboard
+
+A partir da raiz do repositório, com o ambiente ativo:
+
+```bash
+streamlit run app/app.py
+```
+
+Abre no navegador (http://localhost:8501). A primeira carga demora cerca de um minuto (leitura dos dados e treino dos modelos); depois é imediato. Quatro separadores: visão geral (indicadores e consumo diário), padrões (variável, granularidade e período, perfil semanal e PCA com data ao passar o rato), previsão (previsto contra real, erro por mês e variáveis do Lasso) e monitorização (janela e limiar do alarme z, reprodução de um dia com EWMA, janela e Welford, e alarme de sensor parado).
 
 ## Declaração de uso de IA
 
-Claude (Anthropic) foi usado como assistente no Checkpoint 1 para propor a estrutura do notebook, o código de `src/dados.py` e um primeiro rascunho das respostas.
+Claude (Anthropic) foi usado como assistente em todo o projeto: estrutura dos notebooks e de `src/`, código das Partes I a IV, da pergunta livre e do dashboard, e rascunhos dos textos de interpretação. O grupo correu todos os notebooks de ponta a ponta, verificou os números e as figuras e reviu as interpretações. (Rever esta declaração antes da entrega, para refletir o que cada elemento fez de facto.)
