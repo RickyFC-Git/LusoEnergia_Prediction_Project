@@ -1,0 +1,51 @@
+<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Relatório executivo LusoEnergia</title><style>
+@page { size: A4; margin: 15mm 16mm 15mm 16mm; }
+body { font-family: 'Segoe UI', Calibri, Arial, sans-serif; font-size: 9.6pt; line-height: 1.38; color: #1d2733; }
+h1 { font-size: 17pt; margin: 0 0 4pt 0; color: #0f2d4a; border-bottom: 2px solid #0f2d4a; padding-bottom: 3pt; }
+h2 { font-size: 11.5pt; color: #0f2d4a; margin: 11pt 0 3pt 0; border-bottom: 1px solid #c9d3dd; padding-bottom: 1pt; }
+p { margin: 0 0 5pt 0; text-align: justify; }
+ul, ol { margin: 0 0 5pt 0; padding-left: 15pt; }
+li { margin-bottom: 3pt; text-align: justify; }
+code { font-family: Consolas, monospace; font-size: 8.8pt; background: #eef2f6; padding: 0 2px; }
+figure { margin: 6pt 0 8pt 0; page-break-inside: avoid; }
+figure img { width: 100%; }
+figcaption { font-size: 8.3pt; color: #4a5866; margin-top: 2pt; text-align: justify; }
+h2 { page-break-after: avoid; }
+</style></head><body><h1>Relatório executivo · LusoEnergia</h1>
+<p><strong>Grupo:</strong> Salvador Franco Sequeira (53912) e Ricardo Costa (53732) · <strong>Seed:</strong> 107644 · <strong>Janela:</strong> 01/02/2008 a 31/07/2009 (18 meses, 547 dias, 787 680 minutos) · <strong>Dados:</strong> «Individual Household Electric Power Consumption» (UCI), uma habitação em França.</p>
+<p>A LusoEnergia quer compreender o consumo, antecipá-lo e monitorizar o fluxo de leituras. Analisámos 18 meses de leituras ao minuto de uma casa, do ficheiro bruto ao fluxo em tempo real. A conclusão central é que o consumo desta casa vive em três regimes (a rotina da semana, a estação do ano e as ausências), e que um sistema útil ganha mais em reconhecer o regime em que a casa está do que em afinar modelos ou alarmes minuto a minuto.</p>
+<figure><img src="figura_sintese.png" alt="Figura-síntese"><figcaption><b>Figura-síntese.</b> Consumo diário nos 547 dias da janela. A linha preta é o nível (mediana móvel de 4 semanas); as faixas vermelhas são as ausências do rótulo das submedições; as linhas azuis, as mudanças de regime detetadas em fluxo pelo ADWIN; o triângulo, o único alarme de sensor parado.</figcaption></figure>
+
+<h2>O que os dados mostram</h2>
+<p><strong>Os dados precisam de três decisões antes de servirem.</strong> O ficheiro tem duas sentinelas de falta (<code>?</code> e o campo vazio), datas em texto no formato dia/mês/ano e unidades diferentes entre colunas (potência em kW, submedições em Wh por minuto). Na janela faltam 0,45 % dos minutos, sempre a linha inteira, e uma única falha de 2,3 dias (13 a 15/06/2009) vale 94 % do que falta. Interpolámos só as lacunas até 10 minutos (um teste de reconstrução mostrou que aí a interpolação erra três a nove vezes menos do que o perfil típico), deixámos as longas por preencher e anulámos uma corrida de 400 minutos com as sete variáveis exatamente iguais (06/10/2008), que passaria por consumo real. Ficam 543 dias válidos de 547.</p>
+<p><strong>A rotina semanal é clara.</strong> Nos dias úteis há dois picos (7 h e 20-21 h) e um vale a meio da tarde; ao fim de semana o pico da manhã desaparece e a tarde consome 1,7 vezes mais. O consumo diário mediano é 24,6 kWh nos dias úteis e 28,4 kWh ao fim de semana (+15 %).</p>
+<p><strong>A estação muda o nível, não a forma do dia.</strong> O perfil diário tem a mesma forma todo o ano; o nível desce de cerca de 31 kWh/dia no inverno para cerca de 19 no verão (figura-síntese). Os picos de potência acima do percentil 99,9 (6,71 kW) são consumo real, explicado pelas submedições (lavandaria e termoacumulador ao mesmo tempo), e ficam nos dados.</p>
+<p><strong>As ausências são o único regime claramente separado.</strong> O rótulo construído só com as submedições (cozinha a zero e lavandaria apenas com o frigorífico, durante dois ou mais dias) marca 56 dias em 12 períodos; o maior são 25 dias de agosto de 2008 a 4,8 kWh/dia. Na PCA dos perfis diários (24 horas por dia) a primeira componente é o nível geral de consumo (28 % da variância) e isola as ausências; os dias normais formam um contínuo, sem "tipos de dia" discretos, o que o t-SNE e o UMAP confirmam.</p>
+<p><strong>Prever amanhã é sobretudo "hoje mais o nível recente".</strong> Com 19 variáveis construídas só com dados até ao dia anterior (verificado por um teste que altera o dia a prever e confirma que nenhuma variável muda) e validação temporal em 5 blocos, a regressão com seleção Lasso erra em média 5,27 kWh/dia, contra 6,05 de repetir o dia de hoje (−13 %). Só o consumo de ontem e a média dos últimos 7 dias são escolhidos por todos os métodos de seleção. O modelo só bate a persistência a partir de cerca de 260 dias de treino; aí erra 25 a 33 % menos.</p>
+<p><strong>O fluxo pode ser processado minuto a minuto com resultados exatos.</strong> Média e variância por Welford, janela de 60 minutos e EWMA conferem com o cálculo em lote (tolerância de 10⁻¹²). Um alarme de "sensor parado" (30 minutos de leituras idênticas) dispara uma única vez em 18 meses, no defeito de 06/10/2008. Um alarme por z-score em janela de 24 horas dá 0,66 alarmes por dia; com a sazonalidade retirada, janela de 7 dias e |z| &gt; 5 dá 0,15 por dia. Nos 10 alarmes sorteados das duas configurações, todos eram consumo doméstico normal (cozinha, lavandaria, termoacumulador).</p>
+<p><strong>Pergunta livre: detetar ausências só com o consumo global funciona para as longas, não para as curtas.</strong> Escolhendo o limiar entre fevereiro e outubro de 2008 e avaliando de novembro de 2008 a julho de 2009, um limiar de 10 kWh no consumo diário tem precisão 1,00 (nenhum falso alarme) mas recall de 0,33: apanha 4 das 8 ausências do período de teste, sempre no primeiro dia, e perde as de inverno e de julho de 2009, em que a casa gasta 12 a 22 kWh por dia (aquecimento ou outros aparelhos ligados, ou alguém em casa sem cozinhar nem lavar: os dados não distinguem). Uma EWMA apanha mais (recall 0,48) à custa de 6 dias de falso alarme. A PC1 não acrescenta nada: correlaciona 0,997 com o consumo diário.</p>
+<h2>O que sugerem</h2>
+<p>Estas leituras são coerentes com os dados, mas não foram demonstradas.</p>
+<ul>
+<li><strong>Há dias "de casa ocupada" e dias de casa vazia dentro da semana.</strong> A terça consome mais 5 kWh do que a quinta (medianas de 27,4 e 22,4 kWh; Mann-Whitney p = 0,0015, ou 0,015 depois de corrigir para as 10 comparações possíveis). O excesso concentra-se entre as 11 h e as 17 h e vem do termoacumulador e da lavandaria, o que sugere alguém em casa a meio do dia.</li>
+<li><strong>O verão de 2009 pode marcar uma mudança estrutural.</strong> Junho e julho de 2009 consomem cerca de 4 kWh/dia menos do que os mesmos meses de 2008.</li>
+<li><strong>O registador falha mais vezes logo a seguir a picos de carga.</strong> Fora da janela, 7 de 41 lacunas curtas começam a seguir a um minuto acima de 3 kW, contra 2,6 esperadas por acaso (p = 0,014, com o limiar fixado antes do teste). A falta seria então MAR e não completamente aleatória.</li>
+</ul>
+<h2>O que os dados não permitem concluir</h2>
+<ul>
+<li><strong>Causas.</strong> Não temos temperatura nem presença. "Aquecimento no inverno", "alguém em casa à terça" e "férias em agosto" são as explicações mais plausíveis, não factos.</li>
+<li><strong>Tendências anuais.</strong> Só fevereiro a julho aparecem duas vezes na janela. A sazonalidade e uma eventual tendência confundem-se, e o modelo de previsão falhou precisamente nos meses que o treino ainda não tinha visto (setembro e outubro de 2008).</li>
+<li><strong>Generalização à carteira da LusoEnergia.</strong> É uma única casa. Os números descrevem esta família; para outros clientes valem os métodos, não os valores.</li>
+<li><strong>A verdade sobre as ausências.</strong> O rótulo vem das submedições do mesmo contador. Medimos acordo entre sinais da casa, não presença real, e há só 8 períodos de ausência no teste.</li>
+<li><strong>Previsão não é certeza.</strong> Nenhum modelo antecipa o primeiro dia de uma ausência, e uma entrada extrema pode levar a regressão linear a previsões absurdas (2,6 kWh previstos para um dia de 27,8).</li>
+</ul>
+<h2>Recomendações à LusoEnergia</h2>
+<ol>
+<li><strong>Fundação: validar na entrada.</strong> Aplicar a cada lote os 10 asserts que construímos (unidades, grelha de 1 minuto, falta "tudo ou nada", coerência entre potência, tensão e corrente) e tratar leituras repetidas como falha de equipamento, nunca como consumo. Interpolar só lacunas até 10 minutos.</li>
+<li><strong>Compreender: segmentar clientes por nível e por regime.</strong> O nível de consumo (a PC1) e o estado da casa (rotina ou ausência) separam os dias; "tipos de dia" discretos não existem nestes dados e não devem ser vendidos como segmentos.</li>
+<li><strong>Antecipar: prever com o histórico diário e pouco mais.</strong> Usar o consumo de ontem, a média dos últimos 7 dias, o calendário e duas medidas horárias baratas do mesmo contador (consumo de base e de madrugada do dia anterior). Não instalar submedições para prever. Exigir pelo menos um ano de histórico antes de confiar no modelo e acrescentar a temperatura exterior como próxima variável.</li>
+<li><strong>Monitorizar: três alarmes com papéis separados.</strong> Sensor parado sempre ligado (é o único que encontrou um defeito real); z-score sobre o resíduo sazonal com janela de 7 dias e |z| &gt; 5 apenas como resumo semanal informativo, nunca para acionar um operador; ADWIN sobre o consumo diário para relatórios de mudança de regime, sabendo que chega com 1 a 2 semanas de atraso.</li>
+<li><strong>Pergunta livre: detetar ausências com um limiar que dependa da estação.</strong> Um limiar fixo de 10 kWh deteta as ausências mais fundas sem falsos alarmes, mas não as de inverno. O próximo passo é comparar cada dia com o consumo de base do mesmo mês, antes de usar o detetor para avisar clientes.</li>
+</ol>
+<h2>Reprodutibilidade</h2>
+<p>Dados brutos intocados em <code>dados/</code>; funções reutilizadas em <code>src/</code>; versões fixadas em <code>requirements.txt</code>; seeds fixas em tudo o que é aleatório (janela, informação mútua, t-SNE, UMAP, sorteio dos alarmes). Os notebooks 01 a 06 correm do início ao fim num ambiente criado só a partir do <code>requirements.txt</code>. O dashboard (Dash) corre com <code>python app/app.py</code>.</p></body></html>

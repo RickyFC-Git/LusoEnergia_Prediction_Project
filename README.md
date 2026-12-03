@@ -19,8 +19,9 @@ Seed = 53912 + 53732 = 107644, janela de análise de 01/02/2008 a 31/07/2009 (18
 | `03_antecipar.ipynb` | Parte III: variáveis sem fuga (3.1), seleção comparada com validação temporal (3.2) |
 | `04_monitorizar.ipynb` | Parte IV: replay do fluxo (4.1), ADWIN, alarmes e recomendação operacional (4.2) |
 | `05_ausencias.ipynb` | pergunta livre: deteção automática de ausências só com o consumo global |
-| `app/app.py` | dashboard interativo (Streamlit + Plotly): visão geral, padrões, previsão e monitorização |
-| `relatorio_esboco.md` | ensaio da narrativa do relatório e da apresentação, e pendentes até à entrega |
+| `app/` | dashboard interativo (Dash + Plotly): `app.py` e o estilo em `assets/estilo.css` |
+| `06_relatorio.ipynb` | figura-síntese e relatório executivo (Parte V) |
+| `relatorio/` | relatório executivo em PDF (e a versão HTML de onde é gerado) e figura-síntese |
 
 ## Dados
 
@@ -48,10 +49,10 @@ Abrir os notebooks a partir da raiz do repositório (para o `import src` funcion
 A partir da raiz do repositório, com o ambiente ativo:
 
 ```bash
-streamlit run app/app.py
+python app/app.py
 ```
 
-Abre no navegador (http://localhost:8501). A primeira carga demora cerca de um minuto (leitura dos dados e treino dos modelos); depois é imediato. Quatro separadores: visão geral (indicadores e consumo diário), padrões (variável, granularidade e período, perfil semanal e PCA com data ao passar o rato), previsão (previsto contra real, erro por mês e variáveis do Lasso) e monitorização (janela e limiar do alarme z, reprodução de um dia com EWMA, janela e Welford, e alarme de sensor parado).
+Abrir http://127.0.0.1:8050 no navegador. O arranque demora cerca de um minuto (leitura dos dados e treino dos modelos, uma única vez); depois a navegação é imediata. Quatro páginas: visão geral (indicadores, consumo diário, calendário do consumo e faltas por mês), padrões (variável, granularidade e período, perfil semanal e PCA com a data de cada dia ao passar o rato), previsão (previsto contra real, erro por mês e variáveis do Lasso) e monitorização, em modo de sala de controlo (janela e limiar do alarme z com o efeito no número de alarmes, reprodução de um dia com EWMA, janela e Welford, e alarme de sensor parado).
 
 ## Declaração de uso de IA
 

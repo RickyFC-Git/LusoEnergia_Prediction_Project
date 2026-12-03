@@ -1,0 +1,109 @@
+/* Dashboard LusoEnergia: a mesma tipografia e paleta da apresentação.
+   As secções analíticas são claras; a monitorização usa um modo escuro de sala de controlo. */
+:root {
+  --tinta: #14233A;
+  --texto: #3E4756;
+  --suave: #6B7480;
+  --linha: #E1E6EC;
+  --fundo: #F4F6F9;
+  --cartao: #FFFFFF;
+  --azul: #1F3A5F;
+  --ambar: #D98E04;
+  --ambar-claro: #F2B33D;
+  --mono: 'IBM Plex Mono', Consolas, monospace;
+  /* componentes do Dash 4 com a paleta do projeto */
+  --Dash-Fill-Interactive-Strong: #1F3A5F;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--fundo); color: var(--texto);
+  font-family: 'Public Sans', Arial, sans-serif; font-size: 15px; -webkit-font-smoothing: antialiased; }
+p, h1, h2 { margin: 0; }
+
+.app { display: grid; grid-template-columns: 264px 1fr; min-height: 100vh; }
+
+/* Barra lateral */
+.lateral { position: sticky; top: 0; height: 100vh; background: var(--tinta); color: #C8D3E1;
+  padding: 32px 20px; display: flex; flex-direction: column; gap: 6px; }
+.marca { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; color: #FFFFFF; }
+.marca-sub { font-size: 13px; color: #8FA2BC; margin-bottom: 28px; }
+.nav { display: flex; flex-direction: column; gap: 4px; }
+.nav-item { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 8px;
+  color: #C8D3E1; text-decoration: none; font-weight: 600; font-size: 15px; }
+.nav-item:hover { background: #1B2E4A; color: #FFFFFF; }
+.nav-num { font-family: var(--mono); font-size: 12px; color: #6F84A3; width: 22px; }
+.nav-ativo { background: var(--azul); color: #FFFFFF; }
+.nav-ativo .nav-num { color: var(--ambar-claro); }
+.lateral-rodape { margin-top: auto; font-size: 12px; color: #6F84A3; line-height: 1.7; }
+
+/* Área principal */
+.conteudo { padding: 40px 48px 64px; max-width: 1480px; width: 100%; }
+.cabecalho { margin-bottom: 24px; }
+.cabecalho-num { font-family: var(--mono); font-size: 13px; letter-spacing: 0.06em; color: #A86F00; margin-bottom: 8px; }
+.cabecalho h1 { font-size: 32px; font-weight: 700; color: var(--tinta); letter-spacing: -0.4px; line-height: 1.2; }
+.cabecalho-texto { margin-top: 10px; max-width: 920px; font-size: 16px; line-height: 1.55; color: var(--suave); }
+
+/* Indicadores */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 20px; }
+.kpi { background: var(--cartao); border: 1px solid var(--linha); border-radius: 10px; padding: 16px 20px; }
+.kpi-rotulo { font-size: 13px; color: var(--suave); margin-bottom: 6px; }
+.kpi-valor { font-family: var(--mono); font-size: 30px; font-weight: 500; color: var(--tinta); }
+.kpi-unidade { font-size: 14px; color: var(--suave); margin-left: 8px; }
+.kpi-nota { font-size: 12px; color: var(--suave); margin-top: 4px; min-height: 16px; }
+
+/* Cartões */
+.cartao { background: var(--cartao); border: 1px solid var(--linha); border-radius: 12px; padding: 18px 22px 14px; margin-top: 20px; }
+.cartao-titulo { font-size: 15px; font-weight: 600; color: var(--tinta); margin-bottom: 6px; }
+.cartao-nota { font-size: 13px; color: var(--suave); line-height: 1.5; margin-top: 4px; }
+.grelha-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.grelha-2 > .cartao { margin-top: 20px; }
+
+/* Controlos */
+.controlos { display: flex; flex-wrap: wrap; gap: 24px 32px; align-items: flex-end; background: var(--cartao);
+  border: 1px solid var(--linha); border-radius: 12px; padding: 16px 22px; margin-top: 20px; }
+.ctl { display: flex; flex-direction: column; gap: 8px; min-width: 220px; }
+.ctl-larga { flex: 1; min-width: 320px; }
+.ctl > label { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--suave); }
+.segmentos label { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; margin: 0 6px 6px 0;
+  border: 1px solid #D3D9E1; border-radius: 6px; cursor: pointer; font-size: 14px; background: var(--cartao); }
+.segmentos input { accent-color: var(--azul); margin: 0; }
+
+/* Tabela */
+.tabela { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin: 6px 0 4px; }
+.tabela th { text-align: left; font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--suave);
+  padding: 8px 10px; border-bottom: 1px solid var(--linha); }
+.tabela td { padding: 10px; font-size: 14px; border-bottom: 1px solid var(--linha); }
+.tabela .num { text-align: right; }
+
+/* Sala de controlo (monitorização) */
+.conteudo-escuro { background: #0E1A2B; color: #C8D3E1; max-width: none;
+  --Dash-Fill-Interactive-Strong: #D98E04; --Dash-Fill-Inverse-Strong: #142339; --Dash-Fill-Interactive-Weak: rgba(255, 255, 255, 0.05);
+  --Dash-Fill-Primary-Hover: rgba(255, 255, 255, 0.06); --Dash-Fill-Primary-Active: rgba(255, 255, 255, 0.1);
+  --Dash-Text-Primary: #DCE3EC; --Dash-Text-Strong: #FFFFFF; --Dash-Text-Weak: #8FA2BC; --Dash-Text-Disabled: #6F84A3;
+  --Dash-Stroke-Weak: #31445F; --Dash-Stroke-Strong: #4A5E7C; }
+.conteudo-escuro .dash-datepicker-input-wrapper, .conteudo-escuro .dash-range-slider-input { background: #0E1A2B; color: #DCE3EC; border-color: #31445F; }
+.conteudo-escuro .dash-datepicker-input { color: #DCE3EC; background: transparent; }
+.conteudo-escuro .dash-slider-mark { color: #8FA2BC; }
+.app:has(.conteudo-escuro) { background: #0E1A2B; }
+.conteudo-escuro .cabecalho h1 { color: #FFFFFF; }
+.conteudo-escuro .cabecalho-num { color: var(--ambar-claro); }
+.conteudo-escuro .cabecalho-texto, .conteudo-escuro .kpi-rotulo, .conteudo-escuro .kpi-unidade,
+.conteudo-escuro .kpi-nota, .conteudo-escuro .cartao-nota, .conteudo-escuro .ctl > label,
+.conteudo-escuro .tabela th { color: #8FA2BC; }
+.conteudo-escuro .kpi, .conteudo-escuro .cartao, .conteudo-escuro .controlos { background: #142339; border-color: #24344C; }
+.conteudo-escuro .kpi-valor { color: var(--ambar-claro); }
+.conteudo-escuro .cartao-titulo { color: #FFFFFF; }
+.conteudo-escuro .tabela td { color: #DCE3EC; border-color: #24344C; }
+.conteudo-escuro .tabela th { border-color: #24344C; }
+.conteudo-escuro .segmentos label { background: #142339; border-color: #31445F; color: #DCE3EC; }
+.conteudo-escuro .segmentos input { accent-color: var(--ambar); }
+
+@media (max-width: 1180px) {
+  .grelha-2 { grid-template-columns: 1fr; }
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  .lateral { position: static; height: auto; }
+  .conteudo { padding: 24px 16px 48px; }
+}

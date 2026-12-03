@@ -1,8 +1,9 @@
-"""Dashboard LusoEnergia. Correr a partir da raiz do projeto:  streamlit run app/app.py"""
+"""Dashboard LusoEnergia (Dash + Plotly). Correr a partir da raiz do projeto:  python app/app.py
+e abrir http://127.0.0.1:8050. O arranque calcula tudo uma vez (cerca de um minuto)."""
 import math
 import sys
 import warnings
-from functools import partial
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))     # para importar `src` a partir de app/
@@ -10,9 +11,9 @@ warnings.filterwarnings('ignore')
 
 import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
-import streamlit as st
+import plotly.io as pio
+from dash import Dash, Input, Output, dcc, html
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectFromModel
 from sklearn.linear_model import LassoCV, LinearRegression
@@ -20,7 +21,7 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src.dados import VARIAVEIS, carregar_dados, consumo_diario, janela_do_grupo, recortar, tratar_lacunas
+from src.dados import carregar_dados, consumo_diario, janela_do_grupo, recortar, tratar_lacunas
 from src.fluxo import EWMA, AlarmeZ, JanelaDeslizante, PerfilSazonal, Welford, agregar_em_fluxo
 from src.perfis import estacao_do_ano, matriz_perfis, tipo_de_dia
 from src.previsao import LIMIAR_AUSENCIA, construir_variaveis
@@ -28,68 +29,92 @@ from src.sumario import corridas_constantes, dados_tratados
 
 SEED = 53912 + 53732
 DIAS = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
-UNIDADES = {'Global_active_power': 'kW', 'Global_reactive_power': 'kVAr', 'Voltage': 'V', 'Global_intensity': 'A',
-            'Sub_metering_1': 'Wh/min', 'Sub_metering_2': 'Wh/min', 'Sub_metering_3': 'Wh/min'}
+NOMES = {'Global_active_power': ('Potência ativa', 'kW'), 'Global_reactive_power': ('Potência reativa', 'kVAr'),
+         'Voltage': ('Tensão', 'V'), 'Global_intensity': ('Intensidade', 'A'),
+         'Sub_metering_1': ('Cozinha', 'Wh/min'), 'Sub_metering_2': ('Lavandaria', 'Wh/min'),
+         'Sub_metering_3': ('Termoacumulador e ar condicionado', 'Wh/min')}
+JANELAS = {'1 h': 4, '4 h': 16, '24 h': 96, '7 dias': 672}
 
-st.set_page_config(page_title='LusoEnergia', layout='wide')
+# ---------------------------------------------------------------- aspeto dos gráficos (o mesmo da apresentação)
+TINTA, AZUL, AMBAR, VERDE, VERMELHO, CINZA = '#1B2432', '#1F3A5F', '#D98E04', '#2A7F62', '#B23A48', '#8A93A0'
+COR_ESTACAO = {'inverno': '#1F3A5F', 'primavera': '#2A7F62', 'verão': '#D98E04', 'outono': '#8C5A3C'}
+pio.templates['claro'] = go.layout.Template(layout=dict(
+    font=dict(family='Public Sans, Arial, sans-serif', size=13, color=TINTA), separators=', ',
+    paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', colorway=[AZUL, AMBAR, VERDE, VERMELHO, CINZA],
+    xaxis=dict(gridcolor='#E6E9EE', linecolor='#C7CED8', zeroline=False, ticks='outside', tickcolor='#C7CED8'),
+    yaxis=dict(gridcolor='#E6E9EE', zeroline=False, rangemode='tozero'),
+    title=dict(font=dict(size=15), x=0, xanchor='left'), margin=dict(l=56, r=20, t=56, b=44),
+    legend=dict(orientation='h', yanchor='bottom', y=1.0, xanchor='right', x=1, bgcolor='rgba(0,0,0,0)'),
+    hoverlabel=dict(font=dict(family='Public Sans, Arial'))))
+pio.templates['escuro'] = go.layout.Template(pio.templates['claro'])
+pio.templates['escuro'].layout.update(font=dict(color='#DCE3EC'), xaxis=dict(gridcolor='#24344C', linecolor='#3A4D69', tickcolor='#3A4D69'),
+                                      yaxis=dict(gridcolor='#24344C'))
+pio.templates.default = 'claro'
 
 
-# ---------------------------------------------------------------- dados (calculados uma vez)
-@st.cache_resource(show_spinner='A carregar os dados…')
-def dados():
-    bruto = recortar(carregar_dados(), janela_do_grupo(SEED))
-    tratado = dados_tratados(bruto)
-    kwh = consumo_diario(tratado).iloc[:, 0]
-    fluxo = tratar_lacunas(bruto, 10)['Global_active_power'].astype('float64')   # o que o contador envia (Parte IV)
-    return bruto, tratado, kwh, fluxo
+def pt(x, casas=1):
+    """Número com vírgula decimal e espaço nos milhares."""
+    return f'{x:,.{casas}f}'.replace(',', ' ').replace('.', ',')
 
 
-@st.cache_resource(show_spinner='A calcular a PCA…')
-def pca_perfis(_tratado):
-    perfis = matriz_perfis(_tratado['Global_active_power'])
-    esc = StandardScaler().fit_transform(perfis)
-    pca = PCA(n_components=3).fit(esc)
-    pcs = pd.DataFrame(pca.transform(esc), index=perfis.index, columns=['PC1', 'PC2', 'PC3'])
+# ---------------------------------------------------------------- dados (calculados uma vez, no arranque)
+print('A carregar os dados e a treinar os modelos (cerca de um minuto)...')
+BRUTO = recortar(carregar_dados(), janela_do_grupo(SEED))
+TRATADO = dados_tratados(BRUTO)
+KWH = consumo_diario(TRATADO)['kWh']
+FLUXO = tratar_lacunas(BRUTO, 10)['Global_active_power'].astype('float64')     # o que o contador envia (Parte IV)
+AGREGADOS = list(agregar_em_fluxo(FLUXO.items(), 15))
+BLOCOS = dict(AGREGADOS)
+_perfil = PerfilSazonal()
+RESIDUOS = [(i, _perfil.residuo(i, v)) for i, v in AGREGADOS]
+N_DIAS = len(FLUXO) / 1440
+PARADOS = corridas_constantes(FLUXO.to_frame().join(BRUTO.drop(columns='Global_active_power')))
+
+
+def _pca():
+    perfis = matriz_perfis(TRATADO['Global_active_power'])
+    z = StandardScaler().fit_transform(perfis)
+    pca = PCA(n_components=2).fit(z)
+    pcs = pd.DataFrame(pca.transform(z), index=perfis.index, columns=['PC1', 'PC2'])
+    pcs['estação'] = estacao_do_ano(pcs.index)
+    pcs['tipo de dia'] = tipo_de_dia(pcs.index)
+    pcs['kWh'] = KWH.reindex(pcs.index)
+    pcs['regime'] = np.where(pcs['kWh'] < LIMIAR_AUSENCIA, 'ausência (< 10 kWh)', 'dia normal')
     return pcs, pca.explained_variance_ratio_
 
 
-@st.cache_resource(show_spinner='A treinar os modelos (validação temporal)…')
-def previsoes(_tratado):
-    X, y = construir_variaveis(_tratado)
-    dd = X.join(y.rename('y')).dropna()
-    Xd, yd = dd.drop(columns='y'), dd['y']
-    modelos = {
-        'regressão com todas as variáveis': Pipeline([('esc', StandardScaler()), ('lr', LinearRegression())]),
-        'Lasso (seleção embutida)': Pipeline([('esc', StandardScaler()),
-                                              ('sel', SelectFromModel(LassoCV(cv=TimeSeriesSplit(3), max_iter=10000))),
-                                              ('lr', LinearRegression())]),
-    }
+def _previsoes():
+    X, y = construir_variaveis(TRATADO)
+    d = X.join(y.rename('y')).dropna()
+    Xd, yd = d.drop(columns='y'), d['y']
+    modelos = {'Lasso': Pipeline([('esc', StandardScaler()),
+                                  ('sel', SelectFromModel(LassoCV(cv=TimeSeriesSplit(3), max_iter=10000))),
+                                  ('lr', LinearRegression())]),
+               'Todas as variáveis': Pipeline([('esc', StandardScaler()), ('lr', LinearRegression())])}
     partes = []
     for i_tr, i_te in TimeSeriesSplit(5).split(Xd):
-        p = pd.DataFrame({'real': yd.iloc[i_te], 'persistência (ontem)': Xd.iloc[i_te]['lag1'],
-                          'semana anterior': Xd.iloc[i_te]['lag7']})
+        p = pd.DataFrame({'Real': yd.iloc[i_te], 'Persistência': Xd.iloc[i_te]['lag1'],
+                          'Semana anterior': Xd.iloc[i_te]['lag7']})
         for nome, m in modelos.items():
             p[nome] = m.fit(Xd.iloc[i_tr], yd.iloc[i_tr]).predict(Xd.iloc[i_te])
         partes.append(p)
-    final = modelos['Lasso (seleção embutida)'].fit(Xd, yd)                    # só para ver que variáveis escolhe
-    escolhidas = pd.Series(final.named_steps['lr'].coef_, index=Xd.columns[final.named_steps['sel'].get_support()])
-    return pd.concat(partes), escolhidas
+    final = modelos['Lasso'].fit(Xd, yd)                     # só para mostrar que variáveis escolhe com todos os dias
+    coef = pd.Series(final.named_steps['lr'].coef_, index=Xd.columns[final.named_steps['sel'].get_support()])
+    return pd.concat(partes), coef.sort_values()
 
 
-@st.cache_resource(show_spinner=False)
-def agregados(_fluxo):
-    return list(agregar_em_fluxo(_fluxo.items(), 15))
+PCS, VAR_EXP = _pca()
+PREV, COEF = _previsoes()
+MODELOS = ['Lasso', 'Todas as variáveis', 'Persistência', 'Semana anterior']
+COR_MODELO = {'Lasso': '#2F6DB5', 'Todas as variáveis': VERDE, 'Persistência': AMBAR, 'Semana anterior': CINZA}
+print('Pronto: http://127.0.0.1:8050')
 
 
-@st.cache_data(show_spinner='A correr o alarme sobre o fluxo…')
-def correr_alarme(janela, limiar, sem_sazonalidade):
-    _, _, _, fluxo = dados()
-    valores = agregados(fluxo)
-    if sem_sazonalidade:
-        perfil = PerfilSazonal()
-        valores = [(i, perfil.residuo(i, v)) for i, v in valores]
+@lru_cache(maxsize=64)
+def alarmes(janela, limiar, residuo):
+    """Alarme z em fluxo sobre os agregados de 15 min (Parte IV). Em cache por configuração."""
     alarme, saida = AlarmeZ(janela, limiar), []
-    for instante, v in valores:
+    for instante, v in (RESIDUOS if residuo else AGREGADOS):
         if math.isnan(v):
             continue
         z, dispara = alarme.atualizar(v)
@@ -98,162 +123,338 @@ def correr_alarme(janela, limiar, sem_sazonalidade):
     return pd.DataFrame(saida, columns=['instante', 'valor', 'z']).set_index('instante')
 
 
-bruto, tratado, kwh, fluxo = dados()
-dias_validos = kwh.dropna()
+# ---------------------------------------------------------------- peças de interface
+def cabecalho(numero, titulo, texto):
+    return html.Header(className='cabecalho', children=[
+        html.P(numero, className='cabecalho-num'), html.H1(titulo), html.P(texto, className='cabecalho-texto')])
 
-st.title('LusoEnergia · consumo de uma casa, fev 2008 a jul 2009')
-st.caption(f'Janela do grupo (seed {SEED}): {kwh.index[0]:%d/%m/%Y} a {kwh.index[-1]:%d/%m/%Y}.')
-t1, t2, t3, t4 = st.tabs(['Visão geral', 'Padrões', 'Previsão', 'Monitorização'])
 
-# ---------------------------------------------------------------- 1. visão geral
-with t1:
-    falta = bruto['Global_active_power'].isna().mean()
-    c = st.columns(4)
-    c[0].metric('Consumo diário médio', f'{dias_validos.mean():.1f} kWh')
-    c[1].metric('Leituras em falta (original)', f'{falta:.2%}')
-    c[2].metric('Dias sem leituras suficientes', f'{int(kwh.isna().sum())}', help='Menos de 90 % dos minutos com leitura.')
-    c[3].metric(f'Dias de ausência (< {LIMIAR_AUSENCIA} kWh)', f'{int((dias_validos < LIMIAR_AUSENCIA).sum())}')
+def kpi(rotulo, valor, unidade, nota=None):
+    return html.Div(className='kpi', children=[
+        html.P(rotulo, className='kpi-rotulo'),
+        html.P([html.Span(valor, className='kpi-valor'), html.Span(unidade, className='kpi-unidade')]),
+        html.P(nota or '', className='kpi-nota')])
 
-    fig = go.Figure()
-    fig.add_scatter(x=kwh.index, y=kwh, mode='lines', line=dict(width=1), name='kWh por dia')
-    aus = kwh[kwh < LIMIAR_AUSENCIA]
-    fig.add_scatter(x=aus.index, y=aus, mode='markers', marker=dict(color='crimson', size=6), name=f'< {LIMIAR_AUSENCIA} kWh (ausência)')
-    fig.update_layout(title='Consumo diário: o verão e os períodos de ausência são os mais baixos',
-                      yaxis_title='kWh por dia', height=380, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
 
-    mensal = (bruto['Global_active_power'].isna().groupby(bruto.index.to_period('M')).mean() * 100)
-    mensal.index = mensal.index.astype(str)
-    fig = px.bar(mensal, labels={'value': '% de minutos sem leitura', 'index': 'mês'}, title='Leituras em falta por mês')
-    fig.update_layout(showlegend=False, height=300, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
+def cartao(titulo, filho, nota=None, classe=''):
+    return html.Section(className=f'cartao {classe}', children=[
+        html.H2(titulo, className='cartao-titulo'), filho] + ([html.P(nota, className='cartao-nota')] if nota else []))
 
-# ---------------------------------------------------------------- 2. padrões
-with t2:
-    c1, c2, c3 = st.columns([2, 1, 2])
-    var = c1.selectbox('Variável', VARIAVEIS, format_func=lambda v: f'{v} ({UNIDADES[v]})')
-    gran = c2.selectbox('Granularidade', ['hora', 'dia', 'semana', 'mês'], index=1)
-    d0, d1 = c3.slider('Período', kwh.index[0].date(), kwh.index[-1].date(), (kwh.index[0].date(), kwh.index[-1].date()))
-    regra = {'hora': 'h', 'dia': 'D', 'semana': 'W', 'mês': 'MS'}[gran]
-    parte = tratado[var][str(d0):str(d1)].astype('float64')
-    serie = parte.resample(regra).mean()
-    fig = px.line(serie, labels={'value': f'{var} ({UNIDADES[var]}), média por {gran}', 'instante': ''},
-                  title=f'{var}: média por {gran}')
-    fig.update_layout(showlegend=False, height=340, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
 
-    left, right = st.columns(2)
-    horaria = parte.groupby([parte.index.dayofweek.map(lambda d: DIAS[d]), parte.index.hour]).mean().unstack(0)[DIAS]
-    fig = px.imshow(horaria, aspect='auto', color_continuous_scale='Viridis', origin='lower',
-                    labels=dict(x='dia da semana', y='hora', color=UNIDADES[var]),
-                    title='Perfil semanal (média por hora × dia da semana)')
-    fig.update_layout(height=420, margin=dict(t=50))
-    left.plotly_chart(fig, width='stretch')
+def grafico(id_=None, figura=None, altura=360):
+    props = dict(config={'displaylogo': False, 'modeBarButtonsToRemove': ['lasso2d', 'select2d']},
+                 style={'height': f'{altura}px'})
+    return dcc.Graph(id=id_, figure=figura, **props) if id_ else dcc.Graph(figure=figura, **props)
 
-    pcs, var_exp = pca_perfis(tratado)
-    cor_por = right.radio('Cor da PCA', ['estação', 'tipo de dia', 'ausência (< 10 kWh)'], horizontal=True)
-    pp = pcs.copy()
-    pp['data'] = pp.index.strftime('%d/%m/%Y') + ' (' + pd.Series(pp.index.dayofweek, index=pp.index).map(lambda d: DIAS[d]) + ')'
-    pp['estação'] = estacao_do_ano(pp.index)
-    pp['tipo de dia'] = tipo_de_dia(pp.index)
-    pp['kWh'] = kwh.reindex(pp.index).round(1)
-    pp['ausência (< 10 kWh)'] = np.where(pp['kWh'] < LIMIAR_AUSENCIA, 'ausência', 'dia normal')
-    pp = pp[(pp.index >= pd.Timestamp(d0)) & (pp.index <= pd.Timestamp(d1))]
-    fig = px.scatter(pp, x='PC1', y='PC2', color=cor_por, hover_name='data', hover_data={'kWh': True, 'PC1': ':.1f', 'PC2': ':.1f'},
-                     title=f'PCA dos perfis diários (PC1 {var_exp[0]:.0%}, PC2 {var_exp[1]:.0%})')
-    fig.update_layout(height=420, margin=dict(t=50))
-    right.plotly_chart(fig, width='stretch')
-    st.caption('A PC1 é o nível geral de consumo (verão à esquerda, inverno à direita); a PC2 contrasta a madrugada com o resto do dia. '
-               'As ausências são o único grupo claramente separado.')
 
-# ---------------------------------------------------------------- 3. previsão
-with t3:
-    prev, escolhidas = previsoes(tratado)
-    st.markdown('**Previsão do consumo de amanhã (kWh)** com validação temporal em 5 folds: o modelo nunca vê o futuro. '
-                'Só se mostram os dias de teste (a partir do primeiro fold).')
-    c1, c2 = st.columns([3, 2])
-    modelos_sel = c1.multiselect('Modelos', [c for c in prev.columns if c != 'real'],
-                                 default=['Lasso (seleção embutida)', 'persistência (ontem)'])
-    d0, d1 = c2.slider('Período de teste', prev.index[0].date(), prev.index[-1].date(),
-                       (prev.index[0].date(), prev.index[-1].date()), key='per_prev')
-    p = prev[str(d0):str(d1)]
-    fig = go.Figure()
-    fig.add_scatter(x=p.index, y=p['real'], mode='lines', name='real', line=dict(color='black', width=1.5))
-    for m in modelos_sel:
-        fig.add_scatter(x=p.index, y=p[m], mode='lines', name=m, line=dict(width=1.2))
-    fig.update_layout(title='Previsto contra real (fora da amostra)', yaxis_title='kWh por dia', height=380, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
+def tabela(df, alinhar_direita=()):
+    cab = html.Tr([html.Th(c, className='num' if c in alinhar_direita else '') for c in df.columns])
+    linhas = [html.Tr([html.Td(v, className='num' if c in alinhar_direita else '') for c, v in r.items()]) for _, r in df.iterrows()]
+    return html.Table(className='tabela', children=[html.Thead(cab), html.Tbody(linhas)])
 
-    left, right = st.columns(2)
-    todas = [c for c in prev.columns if c != 'real']
-    erro = pd.DataFrame({m: (p[m] - p['real']).abs() for m in todas})
-    mae = erro.mean().sort_values().rename('MAE (kWh/dia)').to_frame()
-    mae['MAE sem ausências'] = [erro.loc[p['real'] >= LIMIAR_AUSENCIA, m].mean() for m in mae.index]
-    left.markdown('**Erro absoluto médio no período**')
-    left.dataframe(mae.round(2))
-    por_mes = erro.groupby(erro.index.to_period('M').astype(str)).mean()[modelos_sel or todas[:1]]
-    fig = px.bar(por_mes, barmode='group', labels={'value': 'MAE (kWh/dia)', 'index': 'mês', 'variable': ''}, title='Erro por mês')
-    fig.update_layout(height=320, margin=dict(t=50))
-    right.plotly_chart(fig, width='stretch')
 
-    st.markdown('**Variáveis escolhidas pelo Lasso** (ajustado com todos os dias; coeficientes sobre variáveis padronizadas)')
-    esc = escolhidas.sort_values()
-    fig = px.bar(esc, orientation='h', labels={'value': 'coeficiente', 'index': ''})
-    fig.update_layout(showlegend=False, height=max(220, 28 * len(esc)), margin=dict(t=10))
-    st.plotly_chart(fig, width='stretch')
-    st.caption('Só lag1 e media7 são escolhidas de forma consistente em todos os folds (ver notebook 03).')
+def periodo(id_, inicio, fim):
+    return dcc.DatePickerRange(id=id_, min_date_allowed=inicio, max_date_allowed=fim, start_date=inicio, end_date=fim,
+                               display_format='DD/MM/YYYY', first_day_of_week=1, className='datas')
 
-# ---------------------------------------------------------------- 4. monitorização
-with t4:
-    st.markdown('**Alarme por z-score em fluxo** sobre agregados de 15 min: cada bloco compara-se com os `janela` blocos anteriores '
-                '(o próprio bloco não entra na referência).')
-    c1, c2, c3 = st.columns(3)
-    rotulo = c1.select_slider('Janela', ['1 h', '4 h', '24 h', '7 dias'], value='7 dias')
-    janela = {'1 h': 4, '4 h': 16, '24 h': 96, '7 dias': 672}[rotulo]
-    limiar = c2.slider('Limiar |z|', 2.0, 8.0, 5.0, 0.5)
-    sem_saz = c3.checkbox('Tirar a sazonalidade (resíduo)', value=True)
-    al = correr_alarme(janela, limiar, sem_saz)
-    n_dias = len(fluxo) / 1440
-    k = st.columns(3)
-    k[0].metric('Alarmes', f'{len(al)}')
-    k[1].metric('Alarmes por dia', f'{len(al) / n_dias:.2f}')
-    k[2].metric('Dias com pelo menos um alarme', f'{al.index.normalize().nunique()} de {int(n_dias)}')
 
-    por_dia = al.groupby(al.index.normalize()).size().reindex(pd.date_range(kwh.index[0], kwh.index[-1]), fill_value=0)
-    fig = px.bar(por_dia, labels={'value': 'alarmes', 'index': ''}, title='Alarmes por dia')
-    fig.update_layout(showlegend=False, height=260, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
+# ---------------------------------------------------------------- 01 visão geral
+def fig_consumo():
+    nivel = KWH.rolling(28, center=True, min_periods=14).median()
+    aus = KWH[KWH < LIMIAR_AUSENCIA]
+    f = go.Figure()
+    f.add_scatter(x=KWH.index, y=KWH, mode='lines', line=dict(color='#A9B4C2', width=1), name='consumo diário',
+                  hovertemplate='%{y:.1f} kWh<extra>consumo</extra>')
+    f.add_scatter(x=nivel.index, y=nivel, mode='lines', line=dict(color=AZUL, width=3), name='nível (mediana de 4 semanas)',
+                  hovertemplate='%{y:.1f} kWh<extra>nível</extra>')
+    f.add_scatter(x=aus.index, y=aus, mode='markers', marker=dict(color=VERMELHO, size=6), name='ausência (< 10 kWh)',
+                  hovertemplate='%{y:.1f} kWh<extra>ausência</extra>')
+    f.update_layout(yaxis_title='kWh por dia', hovermode='x unified')
+    f.update_xaxes(tickformat='%m/%Y', hoverformat='%d/%m/%Y')
+    return f
 
-    st.markdown('**Reprodução de um dia** (minuto a minuto, com as estatísticas em fluxo)')
-    c1, c2 = st.columns([1, 2])
-    padrao = al.index[0].date() if len(al) else kwh.index[0].date()
-    dia = c1.date_input('Dia', padrao, min_value=kwh.index[0].date(), max_value=kwh.index[-1].date())
-    alfa = c2.slider('α da EWMA', 0.01, 0.5, 2 / 61, 0.01)
-    ini, fim = pd.Timestamp(dia), pd.Timestamp(dia) + pd.Timedelta('1D')
-    ewma, janela60, welford = EWMA(alfa), JanelaDeslizante(60), Welford()
-    linhas = []
-    for t, x in fluxo[ini - pd.Timedelta('1D'):fim].items():                   # 1 dia de aquecimento antes
-        if not math.isnan(x):
-            ewma.atualizar(x); janela60.atualizar(x); welford.atualizar(x)
-        linhas.append((t, x, janela60.media, ewma.valor, welford.media))
-    rep = pd.DataFrame(linhas, columns=['t', 'leitura', 'janela 60 min', 'EWMA', 'média (Welford)']).set_index('t')[ini:fim]
-    fig = go.Figure()
-    fig.add_scatter(x=rep.index, y=rep['leitura'], mode='lines', name='leitura ao minuto', line=dict(color='lightgrey', width=1))
-    for col, cor in [('janela 60 min', 'royalblue'), ('EWMA', 'crimson')]:
-        fig.add_scatter(x=rep.index, y=rep[col], mode='lines', name=col, line=dict(color=cor, width=2))
-    dd = al[ini:fim]
-    if len(dd):
-        fig.add_scatter(x=dd.index, y=fluxo.resample('15min').mean().reindex(dd.index), mode='markers',
-                        marker=dict(color='black', size=10, symbol='x'), name='alarme z (início do bloco)')
-    fig.update_layout(title=f'{DIAS[ini.dayofweek]} {ini:%d/%m/%Y}', yaxis_title='kW', height=360, margin=dict(t=50))
-    st.plotly_chart(fig, width='stretch')
 
-    parados = corridas_constantes(fluxo.to_frame().join(bruto.drop(columns='Global_active_power')))
-    st.markdown('**Alarme de sensor parado** (30 minutos ou mais com as 7 variáveis exatamente iguais)')
-    if len(parados):
-        st.dataframe(parados.assign(inicio=parados.inicio.dt.strftime('%d/%m/%Y %H:%M'), fim=parados.fim.dt.strftime('%d/%m/%Y %H:%M')),
-                     hide_index=True)
-    else:
-        st.write('Nenhuma corrida encontrada.')
-    st.caption('Recomendação (notebook 04): o alarme de sensor parado fica sempre ligado; o z-score é só informativo, porque os alarmes '
-               'sorteados eram consumo normal; o ADWIN diário serve para mudanças de regime.')
+def fig_calendario():
+    d = KWH.to_frame('kWh')
+    d['semana'] = d.index - pd.to_timedelta(d.index.dayofweek, unit='D')
+    d['dia'] = d.index.dayofweek
+    z = d.pivot(index='dia', columns='semana', values='kWh')
+    texto = [[f'{(c + pd.Timedelta(days=r)):%d/%m/%Y}' for c in z.columns] for r in z.index]
+    f = go.Figure(go.Heatmap(z=z.values, x=z.columns, y=[DIAS[i] for i in z.index], text=texto, xgap=2, ygap=2,
+                             colorscale=[[0, '#E9B48F'], [0.2, '#F3F0EA'], [0.55, '#9DB2CC'], [1, AZUL]], zmin=0, zmax=50,
+                             colorbar=dict(title='kWh', thickness=10, len=0.9),
+                             hovertemplate='%{text} (%{y}): %{z:.1f} kWh<extra></extra>'))
+    f.update_yaxes(autorange='reversed', rangemode='normal', showgrid=False)
+    f.update_xaxes(tickformat='%m/%Y', showgrid=False, ticks='')
+    f.update_layout(margin=dict(l=72, r=20, t=16, b=36))
+    return f
+
+
+def fig_faltas():
+    m = BRUTO['Global_active_power'].isna().groupby(BRUTO.index.to_period('M')).mean() * 100
+    x = m.index.to_timestamp()
+    f = go.Figure(go.Bar(x=x, y=m.values, marker_color=[VERMELHO if v > 1 else '#B9C3D0' for v in m.values],
+                         hovertemplate='%{x|%m/%Y}: %{y:.2f} % sem leitura<extra></extra>'))
+    f.update_xaxes(tickformat='%m/%Y', dtick='M3', tickangle=0)
+    f.update_layout(yaxis_title='% de minutos sem leitura', margin=dict(l=56, r=20, t=16, b=44))
+    f.add_annotation(x=x[m.values.argmax()], y=m.max(), text='falha de 2,3 dias<br>(13 a 15/06/2009)', showarrow=True,
+                     ax=-90, ay=10, font=dict(size=12))
+    return f
+
+
+def pagina_geral():
+    falta = 100 * BRUTO['Global_active_power'].isna().mean()
+    return [
+        cabecalho('01 · Visão geral', 'A estação define o nível; as ausências definem o mínimo',
+                  'Uma habitação, 787 680 leituras ao minuto. Inverno perto de 31 kWh por dia, verão perto de 19, '
+                  'e 25 dias de férias em agosto de 2008 com a casa vazia.'),
+        html.Div(className='kpis', children=[
+            kpi('Consumo médio diário', pt(KWH.mean()), 'kWh', f'{int(KWH.notna().sum())} dias válidos de {len(KWH)}'),
+            kpi('Leituras em falta', pt(falta, 2), '%', 'sempre a linha inteira'),
+            kpi('Dias sem leituras suficientes', str(int(KWH.isna().sum())), 'dias', 'menos de 90 % dos minutos'),
+            kpi('Dias de ausência', str(int((KWH < LIMIAR_AUSENCIA).sum())), 'dias', 'abaixo de 10 kWh, em 9 períodos')]),
+        cartao('Consumo diário', grafico(figura=fig_consumo(), altura=380)),
+        html.Div(className='grelha-2', children=[
+            cartao('Calendário do consumo: cada quadrado é um dia', grafico(figura=fig_calendario(), altura=300),
+                   'Os tons claros de agosto de 2008 são as férias; os escuros, os fins de semana de inverno.'),
+            cartao('Leituras em falta por mês', grafico(figura=fig_faltas(), altura=300),
+                   'Uma única falha longa vale 94 % de tudo o que falta.')])]
+
+
+# ---------------------------------------------------------------- 02 padrões
+def pagina_padroes():
+    inicio, fim = KWH.index[0].date(), KWH.index[-1].date()
+    return [
+        cabecalho('02 · Padrões', 'A forma do dia repete-se; o que muda é o nível',
+                  'Escolha a variável, a granularidade e o período. A PCA resume cada dia (24 horas) em dois números.'),
+        html.Div(className='controlos', children=[
+            html.Div([html.Label('Variável'), dcc.Dropdown(id='p-var', value='Global_active_power', clearable=False,
+                      options=[{'label': f'{n} ({u})', 'value': v} for v, (n, u) in NOMES.items()])], className='ctl ctl-larga'),
+            html.Div([html.Label('Granularidade'), dcc.RadioItems(id='p-gran', value='dia', inline=True, className='segmentos',
+                      options=['hora', 'dia', 'semana', 'mês'])], className='ctl'),
+            html.Div([html.Label('Período'), periodo('p-per', inicio, fim)], className='ctl')]),
+        cartao('Evolução no período', grafico('p-serie', altura=330)),
+        html.Div(className='grelha-2', children=[
+            cartao('Perfil semanal: média por hora e dia da semana', grafico('p-pivot', altura=460)),
+            cartao('Perfis diários no plano das duas primeiras componentes', html.Div([
+                dcc.RadioItems(id='p-cor', value='estação', inline=True, className='segmentos',
+                               options=['estação', 'tipo de dia', 'regime']),
+                grafico('p-pca', altura=420)]),
+                f'PC1 ({VAR_EXP[0]:.0%}) é o nível geral de consumo; PC2 ({VAR_EXP[1]:.0%}) contrasta a madrugada com o resto do dia. '
+                'Passe o rato para ver a data de cada dia.')])]
+
+
+def registar_padroes(app):
+    @app.callback(Output('p-serie', 'figure'), Output('p-pivot', 'figure'),
+                  Input('p-var', 'value'), Input('p-gran', 'value'), Input('p-per', 'start_date'), Input('p-per', 'end_date'))
+    def serie(var, gran, ini, fim):
+        nome, un = NOMES[var]
+        parte = TRATADO[var][ini:pd.Timestamp(fim) + pd.Timedelta('1D')].astype('float64')
+        s = parte.resample({'hora': 'h', 'dia': 'D', 'semana': 'W', 'mês': 'MS'}[gran]).mean()
+        f1 = go.Figure(go.Scatter(x=s.index, y=s.values, mode='lines', line=dict(color=AZUL, width=1.4),
+                                  hovertemplate='%{x|%d/%m/%Y %H:%M}: %{y:.2f} ' + un + '<extra></extra>'))
+        f1.update_layout(yaxis_title=f'{nome} ({un}), média por {gran}')
+        if var == 'Voltage':
+            f1.update_yaxes(rangemode='normal')
+        f1.update_xaxes(tickformat='%m/%Y')
+        piv = parte.groupby([parte.index.hour, parte.index.dayofweek]).mean().unstack()
+        f2 = go.Figure(go.Heatmap(z=piv.values, x=[DIAS[i] for i in piv.columns], y=[f'{h} h' for h in piv.index],
+                                  colorscale='Blues', texttemplate='%{z:.2f}', textfont=dict(size=10),
+                                  colorbar=dict(title=un, thickness=10),
+                                  hovertemplate='%{x}, %{y}: %{z:.2f} ' + un + '<extra></extra>'))
+        f2.update_yaxes(autorange='reversed', rangemode='normal', showgrid=False)
+        f2.update_xaxes(showgrid=False, side='top', ticks='')
+        f2.update_layout(margin=dict(l=56, r=20, t=40, b=16))
+        return f1, f2
+
+    @app.callback(Output('p-pca', 'figure'), Input('p-cor', 'value'), Input('p-per', 'start_date'), Input('p-per', 'end_date'))
+    def pca(cor, ini, fim):
+        p = PCS[(PCS.index >= pd.Timestamp(ini)) & (PCS.index <= pd.Timestamp(fim))]
+        cores = {'estação': COR_ESTACAO, 'tipo de dia': {'dia útil': AZUL, 'fim de semana': AMBAR},
+                 'regime': {'dia normal': '#A9B4C2', 'ausência (< 10 kWh)': VERMELHO}}[cor]
+        f = go.Figure()
+        for grupo, c in cores.items():
+            g = p[p[cor] == grupo]
+            f.add_scatter(x=g['PC1'], y=g['PC2'], mode='markers', name=grupo, marker=dict(color=c, size=7, opacity=0.75),
+                          customdata=np.stack([g.index.strftime('%d/%m/%Y'), [DIAS[d] for d in g.index.dayofweek],
+                                               g['kWh'].round(1).astype(str)], axis=1),
+                          hovertemplate='%{customdata[0]} (%{customdata[1]})<br>%{customdata[2]} kWh<extra></extra>')
+        f.update_xaxes(title=f'PC1 ({VAR_EXP[0]:.0%}): nível geral', zeroline=True, zerolinecolor='#C7CED8')
+        f.update_yaxes(title=f'PC2 ({VAR_EXP[1]:.0%}): madrugada', rangemode='normal', zeroline=True, zerolinecolor='#C7CED8')
+        f.update_layout(margin=dict(l=56, r=20, t=36, b=44))
+        return f
+
+
+# ---------------------------------------------------------------- 03 previsão
+def fig_coef():
+    f = go.Figure(go.Bar(x=COEF.values, y=COEF.index, orientation='h',
+                         marker_color=[AZUL if v > 0 else AMBAR for v in COEF.values],
+                         hovertemplate='%{y}: %{x:.2f}<extra></extra>'))
+    f.update_layout(margin=dict(l=170, r=20, t=16, b=44), xaxis_title='coeficiente (kWh por desvio-padrão)')
+    f.update_yaxes(rangemode='normal', showgrid=False, tickmode='array', tickvals=list(COEF.index), tickfont=dict(size=11))
+    return f
+
+
+def pagina_previsao():
+    inicio, fim = PREV.index[0].date(), PREV.index[-1].date()
+    return [
+        cabecalho('03 · Previsão', 'Prever amanhã é sobretudo olhar para hoje',
+                  'Consumo do dia seguinte, previsto só com informação até à véspera e validado no tempo (5 folds): '
+                  'só se mostram dias que o modelo nunca viu.'),
+        html.Div(className='controlos', children=[
+            html.Div([html.Label('Modelos'), dcc.Checklist(id='v-mod', value=['Lasso', 'Persistência'], inline=True,
+                      className='segmentos', options=MODELOS)], className='ctl ctl-larga'),
+            html.Div([html.Label('Período de teste'), periodo('v-per', inicio, fim)], className='ctl')]),
+        html.Div(id='v-kpis', className='kpis'),
+        cartao('Previsto contra real (fora da amostra)', grafico('v-serie', altura=380)),
+        html.Div(className='grelha-2', children=[
+            cartao('Erro absoluto médio por mês', grafico('v-mes', altura=340)),
+            cartao('Variáveis escolhidas pelo Lasso', grafico(figura=fig_coef(), altura=340),
+                   'Coeficientes sobre variáveis padronizadas, com todos os dias. Só lag1 e media7 são escolhidas '
+                   'de forma consistente entre folds (notebook 03).')])]
+
+
+def registar_previsao(app):
+    @app.callback(Output('v-kpis', 'children'), Output('v-serie', 'figure'), Output('v-mes', 'figure'),
+                  Input('v-mod', 'value'), Input('v-per', 'start_date'), Input('v-per', 'end_date'))
+    def previsao(mods, ini, fim):
+        mods = [m for m in MODELOS if m in (mods or [])] or ['Lasso']
+        p = PREV[ini:fim]
+        erro = pd.DataFrame({m: (p[m] - p['Real']).abs() for m in MODELOS})
+        normal = p['Real'] >= LIMIAR_AUSENCIA
+        ganho = 1 - erro['Lasso'].mean() / erro['Persistência'].mean()
+        kpis = [kpi('Erro médio do Lasso', pt(erro['Lasso'].mean(), 2), 'kWh/dia', f'{len(p)} dias de teste no período'),
+                kpi('Erro da persistência', pt(erro['Persistência'].mean(), 2), 'kWh/dia', 'repetir o dia anterior'),
+                kpi('Ganho do Lasso', pt(100 * ganho, 0), '%', 'face à persistência'),
+                kpi('Erro sem ausências', pt(erro.loc[normal, 'Lasso'].mean(), 2), 'kWh/dia',
+                    f'{int((~normal).sum())} dias de ausência excluídos')]
+        f1 = go.Figure()
+        f1.add_scatter(x=p.index, y=p['Real'], mode='lines', name='real', line=dict(color='#9AA4B2', width=1.2),
+                       hovertemplate='%{y:.1f} kWh<extra>real</extra>')
+        for m in mods:
+            f1.add_scatter(x=p.index, y=p[m], mode='lines', name=m.lower(), line=dict(color=COR_MODELO[m], width=1.3),
+                           hovertemplate='%{y:.1f} kWh<extra>' + m.lower() + '</extra>')
+        f1.update_layout(yaxis_title='kWh por dia', hovermode='x unified')
+        f1.update_xaxes(tickformat='%m/%Y', hoverformat='%d/%m/%Y')
+        mes = erro.groupby(erro.index.to_period('M')).mean()
+        mes.index = mes.index.to_timestamp()
+        f2 = go.Figure()
+        for m in mods:
+            f2.add_bar(x=mes.index, y=mes[m], name=m.lower(), marker_color=COR_MODELO[m],
+                       hovertemplate='%{x|%m/%Y}: %{y:.2f} kWh/dia<extra>' + m.lower() + '</extra>')
+        f2.update_layout(barmode='group', yaxis_title='erro absoluto médio (kWh/dia)', bargap=0.25)
+        f2.update_xaxes(tickformat='%m/%Y', dtick='M2', tickangle=0)
+        return kpis, f1, f2
+
+
+# ---------------------------------------------------------------- 04 monitorização (sala de controlo)
+def pagina_monitor():
+    inicio, fim = KWH.index[0].date(), KWH.index[-1].date()
+    parados = PARADOS.assign(inicio=PARADOS.inicio.dt.strftime('%d/%m/%Y %H:%M'), fim=PARADOS.fim.dt.strftime('%d/%m/%Y %H:%M'))
+    return [
+        cabecalho('04 · Monitorização', 'Sala de controlo: quantos alarmes aguenta um operador?',
+                  'Alarme z em fluxo sobre agregados de 15 minutos: cada bloco compara-se com os anteriores, '
+                  'sem ver o futuro. Mude a janela e o limiar e veja o efeito no número de alarmes.'),
+        html.Div(className='controlos', children=[
+            html.Div([html.Label('Janela de referência'), dcc.RadioItems(id='m-jan', value='7 dias', inline=True,
+                      className='segmentos', options=list(JANELAS))], className='ctl'),
+            html.Div([html.Label('Limiar |z|'), dcc.Slider(id='m-lim', min=2, max=8, step=0.5, value=5,
+                      marks={v: str(v) for v in range(2, 9)}, tooltip={'placement': 'bottom'})], className='ctl ctl-larga'),
+            html.Div([html.Label('Sazonalidade'), dcc.Checklist(id='m-res', value=['res'], className='segmentos',
+                      options=[{'label': 'retirar (resíduo)', 'value': 'res'}])], className='ctl')]),
+        html.Div(id='m-kpis', className='kpis'),
+        cartao('Alarmes por dia', grafico('m-dia', altura=260)),
+        html.Div(className='controlos', children=[
+            html.Div([html.Label('Dia a reproduzir'), dcc.DatePickerSingle(id='m-data', date='2008-08-05', min_date_allowed=inicio,
+                      max_date_allowed=fim, display_format='DD/MM/YYYY', first_day_of_week=1, className='datas')], className='ctl'),
+            html.Div([html.Label('Peso da EWMA (alfa)'), dcc.Slider(id='m-alfa', min=0.01, max=0.3, step=0.01, value=0.03,
+                      marks={0.01: '0,01', 0.1: '0,10', 0.2: '0,20', 0.3: '0,30'}, tooltip={'placement': 'bottom'})],
+                     className='ctl ctl-larga')]),
+        cartao('Reprodução minuto a minuto, com as estatísticas em fluxo', grafico('m-replay', altura=360),
+               'Por omissão, 05/08/2008: a família sai para férias às 12 h. As cruzes marcam os alarmes z da configuração escolhida.'),
+        cartao('Alarme de sensor parado (30 minutos ou mais com as 7 variáveis iguais)',
+               tabela(parados.rename(columns={'inicio': 'início'}), alinhar_direita=('minutos',)),
+               'O único defeito real da janela; recomendamos este alarme sempre ligado.')]
+
+
+def registar_monitor(app):
+    @app.callback(Output('m-kpis', 'children'), Output('m-dia', 'figure'),
+                  Input('m-jan', 'value'), Input('m-lim', 'value'), Input('m-res', 'value'))
+    def resumo(jan, lim, res):
+        al = alarmes(JANELAS[jan], float(lim), bool(res))
+        kpis = [kpi('Alarmes', pt(len(al), 0), 'em 18 meses'),
+                kpi('Por dia', pt(len(al) / N_DIAS, 2), 'alarmes', 'o que a sala de controlo sente'),
+                kpi('Dias com alarme', pt(al.index.normalize().nunique(), 0), f'de {int(N_DIAS)}'),
+                kpi('Sensor parado', str(len(PARADOS)), 'alarme', 'o único defeito confirmado')]
+        por_dia = al.groupby(al.index.normalize()).size().reindex(pd.date_range(KWH.index[0], KWH.index[-1]), fill_value=0)
+        f = go.Figure(go.Bar(x=por_dia.index, y=por_dia.values, marker_color=AMBAR,
+                             hovertemplate='%{x|%d/%m/%Y}: %{y} alarmes<extra></extra>'))
+        f.update_layout(template='escuro', yaxis_title='alarmes', margin=dict(l=56, r=20, t=16, b=36))
+        f.update_xaxes(tickformat='%m/%Y')
+        return kpis, f
+
+    @app.callback(Output('m-replay', 'figure'), Input('m-data', 'date'), Input('m-alfa', 'value'),
+                  Input('m-jan', 'value'), Input('m-lim', 'value'), Input('m-res', 'value'))
+    def replay(data, alfa, jan, lim, res):
+        ini = pd.Timestamp(data)
+        fim = ini + pd.Timedelta('1D')
+        ewma, janela60, welford, linhas = EWMA(alfa), JanelaDeslizante(60), Welford(), []
+        for t, x in FLUXO[ini - pd.Timedelta('1D'):fim].items():            # um dia de aquecimento antes
+            if not math.isnan(x):
+                ewma.atualizar(x)
+                janela60.atualizar(x)
+                welford.atualizar(x)
+            linhas.append((t, x, janela60.media, ewma.valor))
+        r = pd.DataFrame(linhas, columns=['t', 'leitura', 'janela', 'ewma']).set_index('t')[ini:fim]
+        f = go.Figure()
+        f.add_scatter(x=r.index, y=r['leitura'], mode='lines', name='leitura ao minuto', line=dict(color='#5B6B82', width=1),
+                      hovertemplate='%{y:.2f} kW<extra>leitura</extra>')
+        f.add_scatter(x=r.index, y=r['janela'], mode='lines', name='janela de 60 min', line=dict(color='#7FB3E6', width=2.4),
+                      hovertemplate='%{y:.2f} kW<extra>janela</extra>')
+        f.add_scatter(x=r.index, y=r['ewma'], mode='lines', name=f'EWMA (α = {pt(alfa, 2)})', line=dict(color=AMBAR, width=2.4),
+                      hovertemplate='%{y:.2f} kW<extra>EWMA</extra>')
+        al = alarmes(JANELAS[jan], float(lim), bool(res))[ini:fim]
+        if len(al):
+            f.add_scatter(x=al.index, y=[BLOCOS.get(i, np.nan) for i in al.index], mode='markers', name='alarme z',
+                          marker=dict(symbol='x', size=12, color='#FF6B6B', line=dict(width=2)),
+                          hovertemplate='alarme no bloco das %{x|%H:%M}<extra></extra>')
+        f.update_layout(template='escuro', yaxis_title='kW', title=f'{DIAS[ini.dayofweek]}, {ini:%d/%m/%Y}', hovermode='x unified')
+        f.update_xaxes(tickformat='%H:%M')
+        return f
+
+
+# ---------------------------------------------------------------- aplicação
+PAGINAS = {'/': ('01', 'Visão geral', pagina_geral), '/padroes': ('02', 'Padrões', pagina_padroes),
+           '/previsao': ('03', 'Previsão', pagina_previsao), '/monitorizacao': ('04', 'Monitorização', pagina_monitor)}
+
+app = Dash(__name__, title='LusoEnergia', suppress_callback_exceptions=True,
+           external_stylesheets=['https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700'
+                                 '&family=IBM+Plex+Mono:wght@500&display=swap'])
+app.layout = html.Div(className='app', children=[
+    dcc.Location(id='url'),
+    html.Aside(className='lateral', children=[
+        html.P('LusoEnergia', className='marca'),
+        html.P('Consumo de uma habitação · UCI', className='marca-sub'),
+        html.Nav(className='nav', children=[
+            dcc.Link([html.Span(n, className='nav-num'), html.Span(t)], href=h, id=f'nav{n}', className='nav-item')
+            for h, (n, t, _) in PAGINAS.items()]),
+        html.Div(className='lateral-rodape', children=[
+            html.P('Janela de 01/02/2008 a 31/07/2009'), html.P(f'Seed {SEED} · 547 dias'), html.P('Análise de Dados · UBI')])]),
+    html.Main(id='conteudo', className='conteudo')])
+
+
+@app.callback(Output('conteudo', 'children'), Output('conteudo', 'className'),
+              *[Output(f'nav{n}', 'className') for n, _, _ in PAGINAS.values()], Input('url', 'pathname'))
+def navegar(caminho):
+    caminho = caminho if caminho in PAGINAS else '/'
+    classes = ['nav-item nav-ativo' if h == caminho else 'nav-item' for h in PAGINAS]
+    tema = 'conteudo conteudo-escuro' if caminho == '/monitorizacao' else 'conteudo'
+    return PAGINAS[caminho][2](), tema, *classes
+
+
+registar_padroes(app)
+registar_previsao(app)
+registar_monitor(app)
+
+if __name__ == '__main__':
+    app.run(debug=False, host='127.0.0.1', port=8050)
