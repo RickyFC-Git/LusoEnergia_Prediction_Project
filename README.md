@@ -22,6 +22,7 @@ Seed = 53912 + 53732 = 107644, janela de análise de 01/02/2008 a 31/07/2009 (18
 | `app/` | dashboard interativo (Dash + Plotly): `app.py` e o estilo em `assets/estilo.css` |
 | `06_relatorio.ipynb` | figura-síntese e relatório executivo (Parte V) |
 | `relatorio/` | relatório executivo em PDF (e a versão HTML de onde é gerado) e figura-síntese |
+| `Apresentacao.pdf` | apresentação final (10 minutos, com anexos para as perguntas) |
 
 ## Dados
 
