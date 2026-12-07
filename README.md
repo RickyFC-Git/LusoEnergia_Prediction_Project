@@ -56,4 +56,5 @@ Abrir http://127.0.0.1:8050 no navegador. O arranque demora cerca de um minuto (
 
 ## Declaração de uso de IA
 
-Claude (Anthropic) foi usado como assistente em todo o projeto: estrutura dos notebooks e de `src/`, código das Partes I a IV, da pergunta livre e do dashboard, e rascunhos dos textos de interpretação. O grupo correu todos os notebooks de ponta a ponta, verificou os números e as figuras e reviu as interpretações. (Rever esta declaração antes da entrega, para refletir o que cada elemento fez de facto.)
+Claude (Anthropic) foi usado como assistente em todo o projeto: estrutura dos notebooks e de `src/`, código das Partes I a IV, da pergunta livre e do dashboard, e rascunhos dos textos de interpretação. O grupo correu todos os notebooks de ponta a ponta, verificou os números e as figuras e reviu as interpretações.
+
